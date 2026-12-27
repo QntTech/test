@@ -39,10 +39,30 @@ class MainActivity : Activity() {
             })
         }
         root.addView(dns)
+        root.addView(button("Kalıcı izni ver (bir kez)") {
+            thread {
+                val msg = runCatching { Shell.run("pm grant $packageName android.permission.WRITE_SECURE_SETTINGS") }
+                    .fold({ "Komut çalıştı" }, { "Hata: ${it.message}" })
+                runOnUiThread { toast(msg); refresh() }
+            }
+        })
         root.addView(button("DNS adresini kaydet") {
             val h = dns.text.toString().trim()
             if (validHost(h)) { prefs().edit().putString("dns", h).apply(); toast("Kaydedildi") }
             else toast("Geçersiz adres (https:// yazma)")
+        })
+        root.addView(button("Peak yazma testi") {
+            val msg = runCatching {
+                val now = android.provider.Settings.System.getString(contentResolver, "peak_refresh_rate")
+                    ?: error("peak_refresh_rate okunamadı")
+                check(android.provider.Settings.System.putString(contentResolver, "peak_refresh_rate", now))
+            }.fold({ "Peak yazılabiliyor" }, { "Peak yazılamıyor: ${it.message}" })
+            toast(msg)
+        })
+        root.addView(CheckBox(this).apply {
+            text = "5G için Shizuku yöntemini kullan (kalıcı izin yöntemi şebekeyi değiştirmezse işaretle)"
+            isChecked = prefs().getBoolean("netShell", false)
+            setOnCheckedChangeListener { _, on -> prefs().edit().putBoolean("netShell", on).apply() }
         })
         root.addView(TextView(this).apply {
             text = "Sonra hızlı ayarları aç > kalem/düzenle > 3 kutucuğu panele ekle."
@@ -59,7 +79,8 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
     private fun refresh() {
-        status.text = if (Shell.ready()) "Shizuku: hazır ✅" else "Shizuku: hazır değil ❌"
+        status.text = "Kalıcı izin (Hz, DNS): " + (if (hasWss()) "var ✅" else "yok ❌") +
+            "\nShizuku (izin verme ve 5G): " + (if (Shell.ready()) "hazır ✅" else "hazır değil ❌")
     }
     private fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
