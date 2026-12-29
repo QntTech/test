@@ -11,8 +11,16 @@ private const val PROVIDER = "content://com.samsung.android.app.routines.externa
 data class Routine(val uuid: Long, val name: String, val running: Boolean)
 
 fun Context.manualRoutines(): List<Routine> {
-    val uri = Uri.parse("$PROVIDER/routine_list?routine_type=normal&condition_type=manual")
-    val c = contentResolver.query(uri, null, null, null, null) ?: error("Rutinler arayüzü yanıt vermedi")
+    // Tasker'da kullanılan iki liste adresi; biri reddederse diğeri denenir.
+    val uris = listOf(
+        "$PROVIDER/routine_list?routine_type=normal&condition_type=manual",
+        "content://com.samsung.android.app.routines.routineinfoprovider/manual_enabled_routines"
+    )
+    var first: Throwable? = null
+    val c = uris.firstNotNullOfOrNull { u ->
+        runCatching { contentResolver.query(Uri.parse(u), null, null, null, null) }
+            .onFailure { if (first == null) first = it }.getOrNull()
+    } ?: throw first ?: IllegalStateException("Rutinler arayüzü yanıt vermedi")
     return c.use {
         val list = mutableListOf<Routine>()
         while (it.moveToNext()) {

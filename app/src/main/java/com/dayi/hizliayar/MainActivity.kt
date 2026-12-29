@@ -1,6 +1,8 @@
 package com.dayi.hizliayar
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.*
 import rikka.shizuku.Shizuku
@@ -75,14 +77,24 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
     private fun pickRoutine() {
-        if (checkSelfPermission(ROUTINE_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+        // İzin penceresinin cevabı beklenir, sonra liste okunur.
+        if (checkSelfPermission(ROUTINE_PERMISSION) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(ROUTINE_PERMISSION), 2)
+        else loadRoutines()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 2) loadRoutines()
+    }
+
+    private fun loadRoutines() {
         thread {
             val result = runCatching { manualRoutines() }
             runOnUiThread {
-                val list = result.getOrElse { toast("Hata: ${it.message}"); return@runOnUiThread }
+                val list = result.getOrElse { showError(it); return@runOnUiThread }
                 if (list.isEmpty()) toast("Elle başlatılan rutin yok")
-                else android.app.AlertDialog.Builder(this)
+                else AlertDialog.Builder(this)
                     .setTitle("Rutin seç")
                     .setItems(list.map { it.name }.toTypedArray()) { _, i ->
                         prefs().edit().putLong("routine", list[i].uuid).apply()
@@ -91,6 +103,20 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    private fun showError(e: Throwable) {
+        @Suppress("DEPRECATION")
+        val level = runCatching { packageManager.getPermissionInfo(ROUTINE_PERMISSION, 0).protectionLevel.toString() }
+            .getOrDefault("tanımlı değil")
+        val text = TextView(this).apply {
+            setPadding(48, 24, 48, 0)
+            setTextIsSelectable(true)
+            text = "İzin verildi mi: ${checkSelfPermission(ROUTINE_PERMISSION) == PackageManager.PERMISSION_GRANTED}\n" +
+                "İzin seviyesi: $level\n\n$e"
+        }
+        AlertDialog.Builder(this).setTitle("Rutin hatası").setView(text).setPositiveButton("Tamam", null).show()
+    }
+
     private fun refresh() {
         status.text = "Kalıcı izin (Hz, DNS): " + (if (hasWss()) "var ✅" else "yok ❌") +
             "\nShizuku (yalnızca izin verirken): " + (if (Shell.ready()) "hazır ✅" else "hazır değil ❌")
