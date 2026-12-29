@@ -10,7 +10,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import android.telephony.SubscriptionManager
 import android.widget.Toast
 import java.util.concurrent.Executors
 
@@ -130,45 +129,18 @@ class DnsTile : BaseTile() {
 fun validHost(h: String) = h.matches(Regex("[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"))
 
 class NetTile : BaseTile() {
-    private val subId get() = SubscriptionManager.getDefaultDataSubscriptionId()
-    private val keys get() = listOf("preferred_network_mode$subId", "preferred_network_mode")
-    private val useShell get() = prefs().getBoolean("netShell", false)
-
-    override val watched get() = keys.map { Settings.Global.getUriFor(it) }
-
-    private fun has5g(): Boolean {
-        if (!useShell) {
-            val mode = keys.firstNotNullOfOrNull { Settings.Global.getString(contentResolver, it) }
-                ?.substringBefore(',')?.toIntOrNull() ?: error("Şebeke ayarı okunamadı, Shizuku yöntemini seç")
-            return mode >= 23 // 23 ve üstü NR içeren modlar
-        }
-        return Shell.run("cmd phone get-allowed-network-types-for-users -s ${slot()}")
-            .split('|').any { it.trim() == "NR" }
+    private fun selected(): Routine {
+        val id = prefs().getLong("routine", Long.MIN_VALUE)
+        check(id != Long.MIN_VALUE) { "Uygulamada bir rutin seç" }
+        return manualRoutines().firstOrNull { it.uuid == id } ?: error("Seçili rutin bulunamadı")
     }
 
-    private fun slot(): Int {
-        val s = SubscriptionManager.getSlotIndex(subId)
-        check(s >= 0) { "Mobil veri SIM'i seçili değil" }
-        return s
-    }
-
-    // Global yöntemde gösterilen şey kayıtlı ayardır, modemin gerçek durumu değil.
-    override fun read() = if (has5g()) State(true, "5G") else State(false, "4.5G")
+    override fun read() = selected().let { State(it.running, it.name) }
 
     override fun toggle() {
-        val on = has5g()
-        if (useShell) {
-            val mask = (if (on) "0" else "1") + "1".repeat(19)
-            Shell.run("cmd phone set-allowed-network-types-for-users -s ${slot()} $mask")
-            return
-        }
-        requireWss()
-        val value = if (on) "9" else "26" // 9 = LTE/GSM/WCDMA, 26 = NR/LTE/GSM/WCDMA
-        val old = keys.map { it to Settings.Global.getString(contentResolver, it) }
-        val ok = keys.all { Settings.Global.putString(contentResolver, it, value) }
-        if (!ok) {
-            old.forEach { (k, v) -> if (v != null) Settings.Global.putString(contentResolver, k, v) }
-            error("Şebeke ayarı yazılamadı")
-        }
+        val before = selected()
+        toggleRoutine(before.uuid)
+        Thread.sleep(700)
+        check(selected().running != before.running) { "Rutin tetiklenmedi" }
     }
 }

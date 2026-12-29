@@ -59,11 +59,7 @@ class MainActivity : Activity() {
             }.fold({ "Peak yazılabiliyor" }, { "Peak yazılamıyor: ${it.message}" })
             toast(msg)
         })
-        root.addView(CheckBox(this).apply {
-            text = "5G için Shizuku yöntemini kullan (kalıcı izin yöntemi şebekeyi değiştirmezse işaretle)"
-            isChecked = prefs().getBoolean("netShell", false)
-            setOnCheckedChangeListener { _, on -> prefs().edit().putBoolean("netShell", on).apply() }
-        })
+        root.addView(button("Şebeke rutinini seç") { pickRoutine() })
         root.addView(TextView(this).apply {
             text = "Sonra hızlı ayarları aç > kalem/düzenle > 3 kutucuğu panele ekle."
         })
@@ -78,9 +74,26 @@ class MainActivity : Activity() {
         Shizuku.removeRequestPermissionResultListener(onPerm)
         super.onDestroy()
     }
+    private fun pickRoutine() {
+        if (checkSelfPermission(ROUTINE_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(ROUTINE_PERMISSION), 2)
+        thread {
+            val result = runCatching { manualRoutines() }
+            runOnUiThread {
+                val list = result.getOrElse { toast("Hata: ${it.message}"); return@runOnUiThread }
+                if (list.isEmpty()) toast("Elle başlatılan rutin yok")
+                else android.app.AlertDialog.Builder(this)
+                    .setTitle("Rutin seç")
+                    .setItems(list.map { it.name }.toTypedArray()) { _, i ->
+                        prefs().edit().putLong("routine", list[i].uuid).apply()
+                        toast("Seçildi: ${list[i].name}")
+                    }.show()
+            }
+        }
+    }
     private fun refresh() {
         status.text = "Kalıcı izin (Hz, DNS): " + (if (hasWss()) "var ✅" else "yok ❌") +
-            "\nShizuku (izin verme ve 5G): " + (if (Shell.ready()) "hazır ✅" else "hazır değil ❌")
+            "\nShizuku (yalnızca izin verirken): " + (if (Shell.ready()) "hazır ✅" else "hazır değil ❌")
     }
     private fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()

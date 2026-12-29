@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+<uses-permission android:name="com.samsung.android.app.routines.permission.READ_ROUTINE_INFO"/>
+<queries><package android:name="com.samsung.android.app.routines"/></queries>
 <application android:label="Hızlı Ayar" android:icon="@drawable/ic_hz" android:theme="@android:style/Theme.DeviceDefault">
 <activity android:name=".MainActivity" android:exported="true">
   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -16,7 +18,7 @@
   android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
   <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
 </service>
-<service android:name=".NetTile" android:label="5G / 4.5G" android:icon="@drawable/ic_net" android:exported="true"
+<service android:name=".NetTile" android:label="Şebeke rutini" android:icon="@drawable/ic_net" android:exported="true"
   android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
   <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
 </service>
