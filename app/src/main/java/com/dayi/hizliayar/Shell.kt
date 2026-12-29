@@ -26,7 +26,7 @@ object Shell {
 
     private val args = Shizuku.UserServiceArgs(
         ComponentName("com.dayi.hizliayar", ShellService::class.java.name)
-    ).daemon(false).processNameSuffix("shell").version(1)
+    ).daemon(false).processNameSuffix("shell").version(BuildConfig.VERSION_CODE)
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
@@ -49,6 +49,7 @@ object Shell {
         check(ready()) { "Shizuku çalışmıyor veya izin yok" }
         var s = service?.takeIf { it.asBinder().pingBinder() }
         if (s == null) {
+            runCatching { Shizuku.unbindUserService(args, conn, false) }
             latch = CountDownLatch(1)
             Shizuku.bindUserService(args, conn)
             check(latch.await(8, TimeUnit.SECONDS)) { "Shizuku servisi bağlanamadı" }

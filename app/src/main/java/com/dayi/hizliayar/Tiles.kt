@@ -1,9 +1,13 @@
 package com.dayi.hizliayar
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -22,18 +26,26 @@ fun Context.prefs() = getSharedPreferences("ayar", Context.MODE_PRIVATE)
 abstract class BaseTile : TileService() {
     abstract fun read(): State
     open val watched: List<Uri> = emptyList()
+    private var observing = false
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = work(false)
     }
     abstract fun toggle()
+    open fun iconFor(s: State): Icon? = null
+    open fun onToggled(from: State?, to: State) {}
 
     override fun onStartListening() {
-        watched.forEach { runCatching { contentResolver.registerContentObserver(it, false, observer) } }
+        if (!observing) {
+            watched.forEach { runCatching { contentResolver.registerContentObserver(it, false, observer) } }
+            observing = true
+        }
         work(false)
     }
-    override fun onStopListening() = contentResolver.unregisterContentObserver(observer)
+    override fun onStopListening() {
+        if (observing) { contentResolver.unregisterContentObserver(observer); observing = false }
+    }
     override fun onDestroy() {
-        contentResolver.unregisterContentObserver(observer)
+        if (observing) contentResolver.unregisterContentObserver(observer)
         super.onDestroy()
     }
     override fun onClick() {
@@ -42,21 +54,33 @@ abstract class BaseTile : TileService() {
 
     private fun work(click: Boolean) {
         worker.execute {
+            var from: State? = null
             try {
-                if (click) toggle()
+                if (click) {
+                    from = runCatching { read() }.getOrNull()
+                    toggle()
+                }
                 val s = read()
                 mainExecutor.execute {
-                    qsTile?.apply {
-                        state = if (s.active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                        label = s.label
-                        updateTile()
-                    }
+                    apply(s)
+                    if (click) onToggled(from, s)
                 }
             } catch (e: Exception) {
-                if (click) mainExecutor.execute {
-                    Toast.makeText(applicationContext, "Hata: ${e.message}", Toast.LENGTH_LONG).show()
+                val s = runCatching { read() }.getOrNull()
+                mainExecutor.execute {
+                    if (s != null) apply(s)
+                    if (click) Toast.makeText(applicationContext, "Hata: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    private fun apply(s: State) {
+        qsTile?.apply {
+            state = if (s.active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            label = s.label
+            iconFor(s)?.let { icon = it }
+            updateTile()
         }
     }
 }
@@ -86,13 +110,39 @@ class HzTile : BaseTile() {
 
     override fun read() = if (hzMode() != 0) State(true, "120 Hz") else State(false, "60 Hz")
 
+    override fun iconFor(s: State) =
+        Icon.createWithBitmap(HzIcon.draw(this, if (s.active) 120 else 60, 1f, s.active))
+
+    override fun onToggled(from: State?, to: State) {
+        val oldHz = if (from?.active == true) 120 else 60
+        val newHz = if (to.active) 120 else 60
+        if (oldHz == newHz) return
+        ValueAnimator.ofFloat(0f, 1f).setDuration(650).apply {
+            addUpdateListener {
+                val p = it.animatedValue as Float
+                val hz = Math.round(oldHz + (newHz - oldHz) * p)
+                qsTile?.apply {
+                    icon = Icon.createWithBitmap(HzIcon.draw(this@HzTile, hz, p, to.active))
+                    updateTile()
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) {
+                    qsTile?.apply { icon = iconFor(to); updateTile() }
+                }
+            })
+            start()
+        }
+    }
+
     override fun toggle() {
         requireWss()
         val high = hzMode() == 0
         val v = prefs().getString(if (high) "hz120" else "hz60", null)?.split(";")
             ?: error("Önce uygulamada 60 ve 120 Hz'i kaydet")
+        val oldMode = Settings.Secure.getString(contentResolver, "refresh_rate_mode")
         val old = rateKeys.map { it to runCatching { Settings.System.getString(contentResolver, it) }.getOrNull() }
-        // peak/min özel system anahtarları: Android reddedebilir, asıl belirleyici mod.
+        // peak/min özel system anahtarları: WRITE_SETTINGS gerekir, asıl belirleyici mod.
         rateKeys.zip(v.drop(1)).forEach { (k, value) ->
             if (value != "null") runCatching { Settings.System.putString(contentResolver, k, value) }
         }
@@ -100,6 +150,7 @@ class HzTile : BaseTile() {
             (hzMode() != 0) == high
         if (!ok) {
             old.forEach { (k, o) -> if (o != null) runCatching { Settings.System.putString(contentResolver, k, o) } }
+            if (oldMode != null) runCatching { Settings.Secure.putString(contentResolver, "refresh_rate_mode", oldMode) }
             error("Mod uygulanamadı, eski değerler geri yazıldı")
         }
     }
@@ -111,22 +162,18 @@ class DnsTile : BaseTile() {
     private fun isPrivate() = Settings.Global.getString(contentResolver, "private_dns_mode") == "hostname"
     override fun read() = if (isPrivate()) State(true, "Özel DNS") else State(false, "Otomatik DNS")
 
-    private fun put(key: String, value: String) =
-        check(Settings.Global.putString(contentResolver, key, value)) { "DNS yazılamadı" }
-
     override fun toggle() {
         requireWss()
-        if (isPrivate()) put("private_dns_mode", "opportunistic")
-        else {
-            val host = prefs().getString("dns", "").orEmpty()
-            check(validHost(host)) { "Önce uygulamada DNS adresini kaydet" }
-            put("private_dns_specifier", host)
-            put("private_dns_mode", "hostname")
+        if (isPrivate()) {
+            check(Settings.Global.putString(contentResolver, "private_dns_mode", "opportunistic")) { "DNS yazılamadı" }
+        } else {
+            // Adres zaten Ayarlar'da kayıtlı; yalnızca modu değiştiriyoruz.
+            val host = Settings.Global.getString(contentResolver, "private_dns_specifier").orEmpty()
+            check(host.isNotBlank()) { "Ayarlar > Bağlantılar > Özel DNS'ten adresi gir" }
+            check(Settings.Global.putString(contentResolver, "private_dns_mode", "hostname")) { "DNS yazılamadı" }
         }
     }
 }
-
-fun validHost(h: String) = h.matches(Regex("[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"))
 
 class NetTile : BaseTile() {
     private fun selected(): Routine {
@@ -138,9 +185,17 @@ class NetTile : BaseTile() {
     override fun read() = selected().let { State(it.running, it.name) }
 
     override fun toggle() {
+        check(hasRoutinePerm()) { "Rutin izni yok (Android 14+ gerekli)" }
         val before = selected()
         toggleRoutine(before.uuid)
-        Thread.sleep(700)
-        check(selected().running != before.running) { "Rutin tetiklenmedi" }
+        val target = !before.running
+        var now = before.running
+        // Rutinin başlaması biraz sürebilir; sabit bekleme yerine kısa aralıklarla kontrol.
+        repeat(15) {
+            Thread.sleep(200)
+            now = runCatching { selected().running }.getOrDefault(now)
+            if (now == target) return
+        }
+        error("Rutin tetiklenmedi")
     }
 }

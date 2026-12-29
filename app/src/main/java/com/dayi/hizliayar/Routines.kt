@@ -1,14 +1,19 @@
 package com.dayi.hizliayar
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 
 // Samsung Rutinler'in belgelenmemiş arayüzü; One UI güncellemesiyle bozulabilir.
+// READ_ROUTINE_INFO Android 14+'ta kurulumda verilir; Shizuku/root gerekmez.
 const val ROUTINE_PERMISSION = "com.samsung.android.app.routines.permission.READ_ROUTINE_INFO"
 private const val PROVIDER = "content://com.samsung.android.app.routines.externalprovider"
 
 data class Routine(val uuid: Long, val name: String, val running: Boolean)
+
+fun Context.hasRoutinePerm() =
+    checkSelfPermission(ROUTINE_PERMISSION) == PackageManager.PERMISSION_GRANTED
 
 fun Context.manualRoutines(): List<Routine> {
     // Tasker'da kullanılan iki liste adresi; biri reddederse diğeri denenir.
